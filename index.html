@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Filtros</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            text-align: center; 
+            padding: 20px;
+            background: linear-gradient(to right, #080106, #640354);
+            margin: 0; 
+            min-height: 100vh; 
+        }
+        canvas {
+            border: 1px solid #f4faf9;
+            margin: 10px;
+            box-shadow: 4px 4px 8px rgb(245, 242, 242);
+            background-color: #f8f8f8; 
+        }
+        #original-container {
+            margin-bottom: 30px;
+        }
+        #filtros-container {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center; 
+            gap: 25px;
+        }
+        .filtro-card {
+            text-align: center;
+        }
+        .filtro-card h3 {
+            margin-top: 0;
+            font-size: 1.1em;
+            color: #f3e7e7;
+        }
+    </style>
+</head>
+<body>
+    <div id="original-container">
+        <h1>Original</h1>
+        <canvas id="canvasOriginal"></canvas> 
+    </div>
+    
+    <div id="filtros-container">
+        </div>
+
+    <script type="text/javascript">
+        var image = new Image();
+        image.onload = imageLoaded;
+        image.src = "yo.png" // cambiar el nombre de la imagen; 
+
+        // KERNELS
+
+        // Filtro 2
+        const KERNEL_SHARPEN = [
+            [ 0, -1,  0],
+            [-1,  5, -1],
+            [ 0, -1,  0]
+        ];
+        
+        // Filtro 4
+        const KERNEL_EMBOSS = [
+            [-2, -1,  0],
+            [-1,  1,  1],
+            [ 0,  1,  2]
+        ];
+        
+        // Filtro 5
+        const KERNEL_ULTRA_SHARPEN = [
+            [ 1,  1,  1],
+            [ 1, -7,  1],
+            [ 1,  1,  1]
+        ];
+        
+        // Filtro 6 - Para Sketch (Laplaciano Agresivo)
+        const KERNEL_LAPLACIAN_SKETCH = [
+            [-1, -1, -1],
+            [-1,  8, -1],
+            [-1, -1, -1]
+        ];
+
+
+        // Lista de 6 filtros
+        const filtros = [
+            { name: "1. Invertir Colores", type: 'invert_color' }, 
+            { name: "2. Realce (Sharpen)", kernel: KERNEL_SHARPEN, divisor: 1, type: 'single_bn' },
+            { name: "3. Sobel (Detección de Bordes)", type: 'sobel_bn' }, 
+            { name: "4. Relieve (Emboss)", kernel: KERNEL_EMBOSS, divisor: 1, type: 'emboss_bn' },
+            { name: "5. Realce Extremo", kernel: KERNEL_ULTRA_SHARPEN, divisor: 1, type: 'single_bn' }, 
+            { name: "6. Sketch (Dibujo a Lápiz)", type: 'sketch_color' }
+        ];
+
+        // --- FUNCIONES PRINCIPALES ---
+
+        function imageLoaded(){
+            var canvasOriginal = document.getElementById('canvasOriginal');
+            var ctxOriginal = canvasOriginal.getContext("2d");
+
+            canvasOriginal.width = image.width;
+            canvasOriginal.height = image.height;
+
+            ctxOriginal.drawImage(image, 0, 0, image.width, image.height);
+            
+            aplicarTodosLosFiltros(canvasOriginal);
+        }
+
+        function aplicarTodosLosFiltros(canvasFuenteOriginal){
+            const container = document.getElementById('filtros-container');
+            
+            filtros.forEach(filtro => {
+                const divFiltro = document.createElement('div');
+                divFiltro.className = 'filtro-card';
+                
+                const titulo = document.createElement('h3');
+                titulo.textContent = filtro.name;
+                
+                const nuevoCanvas = document.createElement('canvas');
+                nuevoCanvas.width = canvasFuenteOriginal.width;
+                nuevoCanvas.height = canvasFuenteOriginal.height;
+                
+                divFiltro.appendChild(titulo);
+                divFiltro.appendChild(nuevoCanvas);
+                container.appendChild(divFiltro);
+                
+                var ctxFuente = canvasFuenteOriginal.getContext("2d");
+                var imgDataFuente = ctxFuente.getImageData(0, 0, canvasFuenteOriginal.width, canvasFuenteOriginal.height);
+                var pixelesFuente = new Uint8ClampedArray(imgDataFuente.data);
+
+                var ctxDestino = nuevoCanvas.getContext("2d");
+                var imgDataDestino = ctxDestino.createImageData(nuevoCanvas.width, nuevoCanvas.height);
+                var pixelesDestino = imgDataDestino.data;
+
+                if (filtro.type === 'invert_color') {
+                    invertirColores(pixelesFuente, pixelesDestino);
+                } else if (filtro.type === 'sketch_color') {
+                    aplicarSketch(pixelesFuente, pixelesDestino, nuevoCanvas.width, nuevoCanvas.height);
+                } else { 
+                    var pixelesBn = convertirABlancoYNegroInterno(pixelesFuente, nuevoCanvas.width * nuevoCanvas.height);
+
+                    if (filtro.type === 'sobel_bn') {
+                        convolucionarGradiente(pixelesBn, pixelesDestino, nuevoCanvas.width, nuevoCanvas.height); 
+                    } 
+                    else if (filtro.type === 'emboss_bn') {
+                        aplicarFiltro(pixelesBn, pixelesDestino, nuevoCanvas.width, nuevoCanvas.height, filtro.kernel, filtro.divisor, true); 
+                    } 
+                    else {
+                        aplicarFiltro(pixelesBn, pixelesDestino, nuevoCanvas.width, nuevoCanvas.height, filtro.kernel, filtro.divisor, false);
+                    }
+                }
+                ctxDestino.putImageData(imgDataDestino, 0, 0);
+            });
+        }
+        
+        //FILTROS DE COLOR
+
+        function invertirColores(pixelesFuente, pixelesDestino) {
+            for (let i = 0; i < pixelesFuente.length; i += 4) {
+                pixelesDestino[i]     = 255 - pixelesFuente[i]; 
+                pixelesDestino[i + 1] = 255 - pixelesFuente[i + 1]; 
+                pixelesDestino[i + 2] = 255 - pixelesFuente[i + 2]; 
+                pixelesDestino[i + 3] = pixelesFuente[i + 3];      
+            }
+        }
+
+        function aplicarSketch(pixelesFuente, pixelesDestino, width, height) {
+            const pixelesBn = convertirABlancoYNegroInterno(pixelesFuente, width * height);
+            const bordesLaplaciano = new Array(width * height).fill(0); 
+
+            for(var y = 1; y < height - 1; y++){
+                for(var x = 1; x < width - 1; x++){
+                    var current_px_idx = (y * width) + x;
+                    var sumaConvolucion = 0;
+
+                    for(var j = -1; j <= 1; j++){
+                        for(var i = -1; i <= 1; i++){
+                            var vecino_idx = ((y + j) * width) + (x + i);
+                            sumaConvolucion += pixelesBn[vecino_idx] * KERNEL_LAPLACIAN_SKETCH[j + 1][i + 1];
+                        }
+                    }
+                    bordesLaplaciano[current_px_idx] = Math.max(0, Math.min(255, sumaConvolucion));
+                }
+            }
+
+            for (let i = 0; i < pixelesFuente.length; i += 4) {
+                const pixelIndex = i / 4;
+                const borde = bordesLaplaciano[pixelIndex];
+
+                const factorBorde = (255 - borde) / 255; 
+
+                pixelesDestino[i]     = pixelesFuente[i] * factorBorde; 
+                pixelesDestino[i + 1] = pixelesFuente[i + 1] * factorBorde; 
+                pixelesDestino[i + 2] = pixelesFuente[i + 2] * factorBorde; 
+                pixelesDestino[i + 3] = pixelesFuente[i + 3];              
+            }
+        }
+
+
+        // --- FILTROS DE BLANCO Y NEGRO ---
+        
+        function aplicarFiltro(pixelesFuenteBn, pixelesDestino, width, height, kernel, divisor, esEmboss){
+            
+            const resultadoKernel = new Array(width * height).fill(0);
+
+            for(var y = 1; y < height - 1; y++){
+                for(var x = 1; x < width - 1; x++){
+                    var current_px_idx = (y * width) + x;
+                    var sumaConvolucion = 0;
+
+                    for(var j = -1; j <= 1; j++){
+                        for(var i = -1; i <= 1; i++){
+                            var vecino_idx = ((y + j) * width) + (x + i);
+                            sumaConvolucion += pixelesFuenteBn[vecino_idx] * kernel[j + 1][i + 1];
+                        }
+                    }
+
+                    var valorConvolucion = sumaConvolucion / divisor;
+                    
+                    if (esEmboss) {
+                        valorConvolucion += 128;
+                    }
+                    resultadoKernel[current_px_idx] = Math.max(0, Math.min(255, valorConvolucion));
+                }
+            }
+
+            for (let p = 0; p < width * height; p++) {
+                const val = resultadoKernel[p];
+                pixelesDestino[p * 4]     = val;
+                pixelesDestino[p * 4 + 1] = val;
+                pixelesDestino[p * 4 + 2] = val;
+                pixelesDestino[p * 4 + 3] = 255; 
+            }
+        }
+        
+        function convolucionarGradiente(pixelesFuenteBn, pixelesDestino, width, height, kernelV = null, kernelH = null){
+            
+            var K_V = [ [-1,  0, 1], 
+                      [-2,  0, 2], 
+                      [-1,  0, 1] ];
+            var K_H = [ [-1, -2, -1], 
+                      [ 0,  0,  0], 
+                      [ 1,  2,  1] ];
+
+            const resultadoMagnitud = new Array(width * height).fill(0);
+
+            for(var y = 1; y < height - 1; y++){
+                for(var x = 1; x < width - 1; x++){
+                    var current_px_idx = (y * width) + x;
+                    var resultadoY = 0; 
+                    var resultadoX = 0; 
+
+                    for(var j = -1; j <= 1; j++){
+                        for(var i = -1; i <= 1; i++){
+                            var vecino_idx = ((y + j) * width) + (x + i);
+                            var intensidad = pixelesFuenteBn[vecino_idx];
+                            
+                            resultadoY += intensidad * K_V[j + 1][i + 1];
+                            resultadoX += intensidad * K_H[j + 1][i + 1];
+                        }
+                    }
+
+                    var mag = Math.sqrt((resultadoX * resultadoX) + (resultadoY * resultadoY));
+                    resultadoMagnitud[current_px_idx] = Math.max(0, Math.min(255, mag));
+                }
+            }
+
+            for (let p = 0; p < width * height; p++) {
+                const val = resultadoMagnitud[p];
+                pixelesDestino[p * 4]     = val;
+                pixelesDestino[p * 4 + 1] = val;
+                pixelesDestino[p * 4 + 2] = val;
+                pixelesDestino[p * 4 + 3] = 255; 
+            }
+        }
+        
+        // --- FUNCIÓN AUXILIAR ---
+
+        function convertirABlancoYNegroInterno(pixelesFuente, totalPixels){
+            const bnPixels = new Array(totalPixels);
+            for (var p = 0; p < pixelesFuente.length; p +=4){
+                var rojo  = pixelesFuente[p];
+                var verde = pixelesFuente[p + 1];
+                var azul  = pixelesFuente[p + 2];
+                var gris = (rojo + verde + azul) / 3;
+                bnPixels[p / 4] = gris;
+            }
+            return bnPixels;
+        }
+    </script>
+</body>
+</html>
